@@ -10,13 +10,15 @@ Flow per request:
   5. Stop after max_tool_iterations to prevent runaway loops.
 """
 
+import logging
 import time
-import uuid
 
 from app.llm_client import LLMClient
 from app.mcp_client import MCPClient
 from app.models import QueryResponse, ToolCall
 from app.settings import get_settings
+
+logger = logging.getLogger("rc-agent-backend")
 
 SYSTEM_PROMPT = """You are a cruise recommendation assistant for Royal \
 Caribbean guests.
@@ -40,8 +42,7 @@ class Agent:
         self.llm = LLMClient()
         self.mcp = MCPClient()
 
-    async def run(self, question: str) -> QueryResponse:
-        run_id = str(uuid.uuid4())
+    async def run(self, question: str, run_id: str) -> QueryResponse:
         started = time.time()
         trace: list[ToolCall] = []
 
@@ -94,12 +95,20 @@ class Agent:
                 for call in tool_calls:
                     t0 = time.time()
                     result = await mcp.call_tool(call["name"], call["arguments"])
+                    duration_ms = (time.time() - t0) * 1000
+                    # Log each tool call as it happens (not just the
+                    # end-of-run summary) so the trace is visible in server
+                    # logs even if the caller never captures the response.
+                    logger.info(
+                        "run_id=%s tool=%s duration_ms=%.0f",
+                        run_id, call["name"], duration_ms,
+                    )
                     trace.append(
                         ToolCall(
                             name=call["name"],
                             arguments=call["arguments"],
                             result=result,
-                            duration_ms=(time.time() - t0) * 1000,
+                            duration_ms=duration_ms,
                         )
                     )
                     messages.append(

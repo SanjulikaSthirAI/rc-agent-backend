@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     # --- Agent loop safety ---
     max_tool_iterations: int = 8
     tool_call_timeout_seconds: int = 30
+    llm_timeout_seconds: int = 30
 
     class Config:
         env_file = ".env"

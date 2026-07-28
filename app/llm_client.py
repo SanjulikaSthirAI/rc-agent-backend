@@ -14,6 +14,7 @@ class LLMClient:
         self.client = OpenAI(
             api_key=self.settings.databricks_token,
             base_url=f"{self.settings.databricks_host}/serving-endpoints",
+            timeout=self.settings.llm_timeout_seconds,
         )
 
     def chat_with_tools(
