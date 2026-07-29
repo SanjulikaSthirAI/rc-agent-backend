@@ -16,8 +16,14 @@ class Settings(BaseSettings):
 
     # --- Agent loop safety ---
     max_tool_iterations: int = 8
-    tool_call_timeout_seconds: int = 30
-    llm_timeout_seconds: int = 30
+    # Per-call ceilings, not a total-request budget -- a single multi-tool
+    # query (e.g. "RFM for guests from Canada") chains a search_guests call
+    # plus one get_guest_profile per guest found, each independently allowed
+    # up to this long, so real total latency is a multiple of this number,
+    # not this number itself. Observed live: one search_guests call alone
+    # took ~30s, and a full Canada-rollup query took ~65s end to end.
+    tool_call_timeout_seconds: int = 60
+    llm_timeout_seconds: int = 60
 
     class Config:
         env_file = ".env"
