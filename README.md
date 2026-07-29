@@ -1,0 +1,76 @@
+# rc-agent-backend
+
+FastAPI service that answers natural-language cruise-recommendation questions. It's what powers the UI's **MCP mode**: it runs a Claude tool-calling loop (Claude hosted on Databricks, called through an OpenAI-compatible client) over the tools exposed by `mcp-recommendation-engine`, and returns both the answer and the full tool-call trace.
+
+```
+UI (AssistantPanel)
+    |  POST /api/query {question}
+    v
+rc-agent-backend  (this repo)
+    |  MCP_SERVER_URL
+    v
+mcp-recommendation-engine
+    |  RECOMMENDATION_API_URL
+    v
+rc-recommendation-lab API
+```
+
+## How a query is answered
+
+`app/agent.py`'s `Agent.run()`:
+1. Opens an MCP session against `mcp-recommendation-engine` and lists its tools.
+2. Sends the question + tool definitions + a system prompt (`SYSTEM_PROMPT` in `agent.py`) to Claude.
+3. If Claude requests tool calls, executes each against the MCP server, appends the results to the conversation, and loops (capped at `MAX_TOOL_ITERATIONS`).
+4. Once Claude answers in prose, returns `{answer, tool_calls[], run_id, total_duration_ms}` — the tool trace is what the UI renders under "Tools used" for transparency.
+
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | `{status: "ok"}` |
+| `POST /api/query` | Body `{question: str}` (3-2000 chars) -> `{answer, tool_calls: [{name, arguments, result, duration_ms}], run_id, total_duration_ms}` |
+
+Errors are mapped by cause, not just re-raised: a Databricks/LLM failure returns `502`, an unreachable MCP server returns `503` ("recommendation service is unavailable"), anything else `500`. See `_unwrap()`/`query()` in `app/main.py` if you need to add a new failure class.
+
+## Local setup
+
+```
+uv sync
+cp .env.example .env   # fill in a real DATABRICKS_TOKEN
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8090 --reload
+```
+
+Sanity check (needs `mcp-recommendation-engine` running on `--http --port 8080` first):
+```
+curl http://127.0.0.1:8090/health
+curl -X POST http://127.0.0.1:8090/api/query -H "Content-Type: application/json" -d "{\"question\":\"Show recommendations for G1002\"}"
+```
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABRICKS_HOST` | *(required)* | Databricks workspace URL serving the Claude endpoint |
+| `DATABRICKS_TOKEN` | *(required)* | Databricks auth token — treat as a secret; in Azure this is stored in Key Vault and injected via a Container App secret, never a plain env var |
+| `DATABRICKS_ENDPOINT` | `databricks-claude-haiku-4-5` | Which served model to call |
+| `MCP_SERVER_URL` | `http://localhost:8080/mcp` | Where `mcp-recommendation-engine` is reachable |
+| `MAX_TOOL_ITERATIONS` | `8` | Caps the tool-calling loop so a confused model can't run forever |
+| `TOOL_CALL_TIMEOUT_SECONDS` | `30` | Per-tool-call timeout |
+
+See `app/settings.py` for the full `Settings` model.
+
+## Testing
+
+```
+uv run pytest -v
+uv run ruff check .
+```
+
+## Docker / deployment
+
+```
+docker build -t rc-agent-backend:latest .
+docker run -p 8090:8080 -e DATABRICKS_HOST=... -e DATABRICKS_TOKEN=... -e MCP_SERVER_URL=http://host.docker.internal:8080/mcp rc-agent-backend:latest
+```
+
+Deploys as the `api-rc-agent-backend` Azure Container App with **external ingress** (the browser calls this directly) via `../deployment/11_deploy_agent_backend.sh`. In the same Container Apps environment, `mcp-recommendation-engine` is reachable by its short internal name (`http://api-mcp-recommendation-engine/mcp`) — no FQDN or port needed. See `../deployment/deploy_test.sh assistant` to verify the full chain end to end, and `../docs/demo-script.md` for how this service is used in the actual demo walkthrough.

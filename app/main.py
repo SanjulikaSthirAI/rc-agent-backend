@@ -10,6 +10,7 @@ request validation, response shaping, error mapping, and CORS.
 
 import logging
 import sys
+import uuid
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -81,9 +82,13 @@ def _unwrap(e: BaseException) -> BaseException:
 
 @app.post("/api/query", response_model=QueryOut)
 async def query(req: QueryIn):
-    logger.info("Query received: %s", req.question[:100])
+    # Generated here, not inside Agent.run(), so a failure before the run
+    # even starts still has an ID to attach to the error response and log
+    # line -- a request that fails is exactly the one you need to trace.
+    run_id = str(uuid.uuid4())
+    logger.info("Query received: run_id=%s question=%s", run_id, req.question[:100])
     try:
-        result = await _agent.run(req.question)
+        result = await _agent.run(req.question, run_id)
     except HTTPException:
         raise
     except Exception as e:
@@ -95,7 +100,7 @@ async def query(req: QueryIn):
         module = type(cause).__module__ or ""
         name = type(cause).__name__
         msg = str(cause)
-        logger.exception("Agent run failed: %s", msg)
+        logger.exception("Agent run failed: run_id=%s error=%s", run_id, msg)
 
         # LLM endpoint errors (auth, rate limit, connection, bad endpoint
         # name) - checked first since both this and an MCP failure can
@@ -104,16 +109,22 @@ async def query(req: QueryIn):
         if module.startswith("openai") or "APIError" in name:
             raise HTTPException(
                 status_code=502,
-                detail="The language model service returned an error.",
+                detail=f"The language model service returned an error. (request {run_id})",
             )
         # MCP server unreachable (internal ingress down, wrong URL, etc.)
-        if "connect" in msg.lower() or "ConnectError" in name or "httpx" in name.lower():
+        # or unresponsive (name == "TimeoutError", from the wait_for guards
+        # in mcp_client.py) -- both read as "the recommendation service
+        # isn't answering" from the caller's point of view.
+        if "connect" in msg.lower() or "ConnectError" in name or "httpx" in name.lower() or name == "TimeoutError":
             raise HTTPException(
                 status_code=503,
-                detail="The recommendation service is unavailable. Please try again shortly.",
+                detail=f"The recommendation service is unavailable. Please try again shortly. (request {run_id})",
             )
         # Anything else
-        raise HTTPException(status_code=500, detail="Internal error processing the query.")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Internal error processing the query. (request {run_id})",
+        )
 
     logger.info(
         "Query answered: run_id=%s tools=%d duration=%.0fms",
