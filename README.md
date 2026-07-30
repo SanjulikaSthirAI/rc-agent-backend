@@ -73,4 +73,28 @@ docker build -t rc-agent-backend:latest .
 docker run -p 8090:8080 -e DATABRICKS_HOST=... -e DATABRICKS_TOKEN=... -e MCP_SERVER_URL=http://host.docker.internal:8080/mcp rc-agent-backend:latest
 ```
 
-Deploys as the `api-rc-agent-backend` Azure Container App with **external ingress** (the browser calls this directly) via `../deployment/11_deploy_agent_backend.sh`. In the same Container Apps environment, `mcp-recommendation-engine` is reachable by its short internal name (`http://api-mcp-recommendation-engine/mcp`) — no FQDN or port needed. See `../deployment/deploy_test.sh assistant` to verify the full chain end to end, and `../docs/demo-script.md` for how this service is used in the actual demo walkthrough.
+Deploys as the `api-rc-agent-backend` Azure Container App with **external ingress** (the browser calls this directly) via the `ci-and-deploy` GitHub Actions workflow. In the same Container Apps environment, `mcp-recommendation-engine` is reachable by its short internal name (`http://api-mcp-recommendation-engine/mcp`) — no FQDN or port needed. See `../deployment/deploy_test.sh assistant` to verify the full chain end to end, and `../docs/demo/demo-script-v2.md` for how this service is used in the actual demo walkthrough.
+
+### Azure Setup (one-time)
+
+Assumes the resource group, ACR, and the shared `cae-conversational-bi` Container Apps environment already exist (see root `README.md`'s "Prerequisites"):
+
+```powershell
+az containerapp create -g mithupower -n api-rc-agent-backend `
+  --environment cae-conversational-bi `
+  --image rcrecommendation.azurecr.io/rc-agent-backend:latest `
+  --ingress external --target-port 8080 --system-assigned
+
+$MI = az containerapp show -g mithupower -n api-rc-agent-backend --query identity.principalId -o tsv
+az role assignment create --assignee-object-id $MI --assignee-principal-type ServicePrincipal `
+  --role AcrPull --scope $(az acr show -n rcrecommendation --query id -o tsv)
+az containerapp registry set -g mithupower -n api-rc-agent-backend `
+  --server rcrecommendation.azurecr.io --identity system
+
+# Store the Databricks token in Key Vault, then reference it as a Container App secret
+az keyvault secret set --vault-name key-demo-2025 --name databricks-token --value "<real-token>"
+$token = az keyvault secret show --vault-name key-demo-2025 --name databricks-token --query value -o tsv
+az containerapp secret set -g mithupower -n api-rc-agent-backend --secrets databricks-token=$token
+```
+
+The `DATABRICKS_*`/`MCP_SERVER_URL` environment variables themselves are asserted by CI on every deploy (see `.github/workflows/ci.yml`'s "Reassert env vars" step), not set here as a one-off — this file only covers what genuinely needs doing once.

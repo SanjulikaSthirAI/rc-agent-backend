@@ -69,3 +69,19 @@ jobs:
             --name $CONTAINER_APP_NAME \
             --resource-group $RESOURCE_GROUP \
             --image $ACR_LOGIN_SERVER/$IMAGE_NAME:${{ github.sha }}
+
+      - name: Reassert env vars
+        # --set-env-vars merges (add/update only), never touches other env
+        # vars. Nothing here is currently broken -- added for consistency
+        # with the other repos so config always comes from CI, not a
+        # one-off manual `az containerapp update` nobody remembers running.
+        run: |
+          az containerapp update \
+            --name $CONTAINER_APP_NAME \
+            --resource-group $RESOURCE_GROUP \
+            --set-env-vars \
+              ENVIRONMENT="production" \
+              MCP_SERVER_URL="http://api-mcp-recommendation-engine/mcp" \
+              DATABRICKS_HOST="https://adb-1447353751417092.12.azuredatabricks.net" \
+              DATABRICKS_ENDPOINT="databricks-claude-haiku-4-5" \
+              DATABRICKS_TOKEN="secretref:databricks-token"
