@@ -98,3 +98,5 @@ az containerapp secret set -g mithupower -n api-rc-agent-backend --secrets datab
 ```
 
 The `DATABRICKS_*`/`MCP_SERVER_URL` environment variables themselves are asserted by CI on every deploy (see `.github/workflows/ci.yml`'s "Reassert env vars" step), not set here as a one-off — this file only covers what genuinely needs doing once.
+
+**Resolved 2026-07-31:** `api-rc-agent-backend` now pulls its image via its system-assigned identity + an `AcrPull` role assignment scoped to the ACR — the pattern documented above for `mcp-recommendation-engine` — instead of the ACR admin username/password. Verified with a real forced-redeploy pull, not just a config check. ACR admin auth itself is still enabled; it's no longer load-bearing for this app's deploys.
