@@ -98,3 +98,5 @@ az containerapp secret set -g mithupower -n api-rc-agent-backend --secrets datab
 ```
 
 The `DATABRICKS_*`/`MCP_SERVER_URL` environment variables themselves are asserted by CI on every deploy (see `.github/workflows/ci.yml`'s "Reassert env vars" step), not set here as a one-off — this file only covers what genuinely needs doing once.
+
+**Known gap (found 2026-07-30, not yet fixed):** the live `api-rc-agent-backend` Container App still pulls images using the ACR **admin username/password** (`identity: "None"`), not the system-assigned-identity + AcrPull pattern shown above for `mcp-recommendation-engine` — that pattern was never actually applied to this already-existing app. Disabling ACR admin auth (`az acr update --admin-enabled false`) breaks image pulls for this app until it's migrated. Do not disable ACR admin auth again until all 4 Container Apps have been switched to identity-based pull and verified.
